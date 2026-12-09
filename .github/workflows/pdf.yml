@@ -62,8 +62,10 @@ jobs:
           chmod 755 "$archive_dir"
           poppler_library="$archive_dir/libpoppler134_${poppler_version}_amd64.deb"
           poppler_tools="$archive_dir/poppler-utils_${poppler_version}_amd64.deb"
+          # Retry partial downloads into files, then verify the complete contents.
           curl_args=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https'
-                     --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 90)
+                     --retry 4 --retry-all-errors --retry-delay 2 --retry-max-time 300
+                     --connect-timeout 10 --max-time 90 --remove-on-error)
           curl "${curl_args[@]}" --output "$poppler_library" \
             "https://launchpadlibrarian.net/863855759/${poppler_library##*/}"
           curl "${curl_args[@]}" --output "$poppler_tools" \

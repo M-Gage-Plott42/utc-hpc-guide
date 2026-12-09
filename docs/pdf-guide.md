@@ -53,13 +53,14 @@ versions:
 make setup-pdf-tools
 ```
 
-The hosted workflow retrieves the exact host QA packages from Ubuntu snapshot
-`20261004T000000Z`, because the live archive no longer retains every locked
-version. Use that same [Ubuntu snapshot](https://snapshot.ubuntu.com/) when
-preparing a local Ubuntu 24.04 environment; do not replace the locked versions
-with the live mirror's newer candidates. The workflow also selects
-`libpoppler134` at the locked `poppler-utils` version so a newer preinstalled
-library cannot block the exact package selection.
+The hosted workflow installs the six available exact QA versions from
+Ubuntu's signed Noble archive. It retrieves the superseded `poppler-utils`
+and `libpoppler134` amd64 packages at the locked version from Canonical's
+archive. Their SHA-256 values are checked against the workflow pins before
+installation. Use the workflow's package setup when preparing a local
+Ubuntu 24.04 environment. If the Poppler version changes, update both
+archived binaries and their hashes together.
+[Canonical build checksums](https://launchpadlibrarian.net/863855734/poppler_24.02.0-1ubuntu9.9_amd64.changes)
 
 When using a container from a deeply nested checkout, mount it at a short path
 such as `/tmp/work` and keep that mount path for later builds. This path also

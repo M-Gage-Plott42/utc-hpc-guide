@@ -31,32 +31,54 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          poppler_version=24.02.0-1ubuntu9.9
           qa_package_lines="$(
             python3 -c '
           import json
+          import sys
           from pathlib import Path
 
           lock = json.loads(
               Path("pdf/toolchain.lock.json").read_text(encoding="utf-8")
           )
           qa_packages = lock["ubuntu_24_04_qa_packages"]
+          if qa_packages.get("poppler-utils") != sys.argv[1]:
+              raise SystemExit("Refresh the archived Poppler artifacts and hashes for the new pin.")
           for package, version in qa_packages.items():
-              print(f"{package}={version}")
-          # Poppler requires its library at exactly the same source version.
-          print("libpoppler134=" + qa_packages["poppler-utils"])
-          '
+              if package != "poppler-utils":
+                  print(f"{package}={version}")
+          ' "$poppler_version"
           )"
           if [[ -z "$qa_package_lines" ]]; then
-            echo "The PDF toolchain lock contains no host QA packages." >&2
+            echo "The PDF toolchain lock contains no Ubuntu QA packages."
             exit 1
           fi
           mapfile -t qa_packages <<< "$qa_package_lines"
-          # Live mirrors discard older exact versions; keep the reviewed pins retrievable.
-          qa_snapshot=20261004T000000Z
-          sudo apt-get --snapshot "$qa_snapshot" --error-on=any update
-          sudo apt-get --snapshot "$qa_snapshot" install \
+
+          # Ubuntu's live archive has superseded this exact Poppler pair.
+          # The SHA-256 values come from Canonical build 32935683's amd64 .changes.
+          archive_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$archive_dir"' EXIT
+          chmod 755 "$archive_dir"
+          poppler_library="$archive_dir/libpoppler134_${poppler_version}_amd64.deb"
+          poppler_tools="$archive_dir/poppler-utils_${poppler_version}_amd64.deb"
+          curl_args=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https'
+                     --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 90)
+          curl "${curl_args[@]}" --output "$poppler_library" \
+            "https://launchpadlibrarian.net/863855759/${poppler_library##*/}"
+          curl "${curl_args[@]}" --output "$poppler_tools" \
+            "https://launchpadlibrarian.net/863855760/${poppler_tools##*/}"
+          printf '%s  %s\n' \
+            841aa0086bbd83cc3f20a69882e65b656e483c05e1393aa32452093723554457 "$poppler_library" \
+            fb936375b183a9d8ecb5b1fc5665a44110ca130c445946fb575c0b800b1dc0f4 "$poppler_tools" |
+            sha256sum --check
+
+          ubuntu_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+                          -o Dir::Etc::sourceparts=- -o Acquire::Retries=2)
+          sudo apt-get "${ubuntu_sources[@]}" --error-on=any update
+          sudo apt-get "${ubuntu_sources[@]}" install \
             --yes --no-install-recommends --allow-downgrades \
-            "${qa_packages[@]}"
+            "${qa_packages[@]}" "$poppler_library" "$poppler_tools"
 
       - name: Bootstrap and verify locked PDF toolchain
         run: |

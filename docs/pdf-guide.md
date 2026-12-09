@@ -78,6 +78,18 @@ Do not substitute Ubuntu's distribution Pandoc or TeX packages for release
 validation. The lock file, bootstrap, local Make targets, and hosted workflow
 define one release toolchain.
 
+The hosted workflow restores a cache keyed to the runner architecture,
+toolchain lock, bootstrap code and workflow recipe. It checks the host
+packages and reruns toolchain verification on every build. Only a successful
+PDF validation on `main` can save the cache. It holds the attested
+toolchain and public downloads, including the archived Poppler packages.
+Each cached Poppler file must match its SHA-256 before installation.
+
+A pull request can skip PDF CI when all changes are limited to other
+maintenance workflows, Dependabot settings, or the Node and Markdown lint
+configuration. Mixed changes still run PDF CI. Pushes to `main` and merge
+queue runs always build and validate the guide.
+
 ## Presentation and Tagging Contract
 
 The polished presentation remains part of the source-generated tagged build,

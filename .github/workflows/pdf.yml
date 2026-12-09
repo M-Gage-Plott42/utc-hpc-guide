@@ -2,6 +2,15 @@ name: PDF Guide
 
 on:
   pull_request:
+    paths-ignore:
+      - .github/dependabot.yml
+      - .github/workflows/dependency-review.yml
+      - .github/workflows/external-links.yml
+      - .github/workflows/quality.yml
+      - .github/workflows/shell-lint.yml
+      - .markdownlint.yaml
+      - package.json
+      - package-lock.json
   merge_group:
     types:
       - checks_requested
@@ -20,12 +29,37 @@ jobs:
   pdf:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      PDF_TOOLCHAIN_CACHE_PATHS: |
+        .cache/pdf-toolchain/lock-attestation.txt
+        .cache/pdf-toolchain/bin
+        .cache/pdf-toolchain/downloads
+        .cache/pdf-toolchain/pandoc-*
+        .cache/pdf-toolchain/temurin-*
+        .cache/pdf-toolchain/texlive*
+        .cache/pdf-toolchain/verapdf-*
+        .cache/pdf-qa-packages
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Test toolchain-record failure paths
         run: python3 -m unittest tests.test_write_pdf_toolchain_record
+
+      - name: Restore exact PDF toolchain cache
+        id: pdf-toolchain-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with:
+          path: ${{ env.PDF_TOOLCHAIN_CACHE_PATHS }}
+          key: pdf-toolchain-v1-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('pdf/toolchain.lock.json',
+            'scripts/bootstrap_pdf_toolchain.py', 'scripts/code_font.py', '.github/workflows/pdf.yml') }}
+
+      - name: Clear incomplete cache restores
+        if: steps.pdf-toolchain-cache.outputs.cache-hit != 'true'
+        run: rm -rf -- .cache/pdf-toolchain .cache/pdf-qa-packages
 
       - name: Install exact host PDF QA packages
         shell: bash
@@ -66,14 +100,26 @@ jobs:
           curl_args=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https'
                      --retry 4 --retry-all-errors --retry-delay 2 --retry-max-time 300
                      --connect-timeout 10 --max-time 90 --remove-on-error)
-          curl "${curl_args[@]}" --output "$poppler_library" \
-            "https://launchpadlibrarian.net/863855759/${poppler_library##*/}"
-          curl "${curl_args[@]}" --output "$poppler_tools" \
-            "https://launchpadlibrarian.net/863855760/${poppler_tools##*/}"
-          printf '%s  %s\n' \
-            841aa0086bbd83cc3f20a69882e65b656e483c05e1393aa32452093723554457 "$poppler_library" \
-            fb936375b183a9d8ecb5b1fc5665a44110ca130c445946fb575c0b800b1dc0f4 "$poppler_tools" |
-            sha256sum --check
+          poppler_cache=.cache/pdf-qa-packages
+          mkdir -p "$poppler_cache"
+          fetch_poppler_package() {
+            local output=$1 url=$2 digest=$3
+            local cached="$poppler_cache/${output##*/}"
+            if [[ -f "$cached" && ! -L "$cached" ]] &&
+              printf '%s  %s\n' "$digest" "$cached" | sha256sum --check --status; then
+              cp -- "$cached" "$output"
+            else
+              curl "${curl_args[@]}" --output "$output" "$url"
+            fi
+            printf '%s  %s\n' "$digest" "$output" | sha256sum --check
+            install -m 0644 -- "$output" "$cached"
+          }
+          fetch_poppler_package "$poppler_library" \
+            "https://launchpadlibrarian.net/863855759/${poppler_library##*/}" \
+            841aa0086bbd83cc3f20a69882e65b656e483c05e1393aa32452093723554457
+          fetch_poppler_package "$poppler_tools" \
+            "https://launchpadlibrarian.net/863855760/${poppler_tools##*/}" \
+            fb936375b183a9d8ecb5b1fc5665a44110ca130c445946fb575c0b800b1dc0f4
 
           ubuntu_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
                           -o Dir::Etc::sourceparts=- -o Acquire::Retries=2)
@@ -94,6 +140,14 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           make check-pdf 2>&1 | tee dist/check-pdf.log
+
+      - name: Save verified PDF toolchain from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.pdf-toolchain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ env.PDF_TOOLCHAIN_CACHE_PATHS }}
+          key: ${{ steps.pdf-toolchain-cache.outputs.cache-primary-key }}
 
       - name: Record build toolchain
         run: |
